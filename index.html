@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>FHNW Campus Muttenz · 360°</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #eee;
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #view { position: fixed; inset: 0; perspective: 600px; cursor: grab; touch-action: none; }
+  #view.drag { cursor: grabbing; }
+  #cube { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform-style: preserve-3d; }
+  #cube img { position: absolute; width: 2052px; height: 2052px; left: -1026px; top: -1026px;
+    backface-visibility: hidden; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+  header { position: fixed; top: 0; left: 0; right: 0; padding: 14px 18px; display: flex; gap: 12px;
+    align-items: baseline; background: linear-gradient(#000a, #0000); pointer-events: none; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header span { opacity: .75; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; justify-content: center;
+    padding: 14px; background: linear-gradient(#0000, #000b); overflow-x: auto; }
+  nav button { flex: 0 0 auto; padding: 0; border: 2px solid transparent; border-radius: 8px; background: #000;
+    color: inherit; cursor: pointer; overflow: hidden; width: 168px; text-align: left; font: inherit; }
+  nav button img { display: block; width: 100%; aspect-ratio: 2/1; object-fit: cover; }
+  nav button div { padding: 5px 8px; font-size: 13px; }
+  nav button[aria-current="true"] { border-color: #fff; }
+  #full { position: fixed; top: 10px; right: 12px; background: #0008; color: #fff; border: 0; border-radius: 6px;
+    padding: 6px 10px; cursor: pointer; font: inherit; }
+  #info { position: fixed; top: 10px; right: 52px; background: #0008; color: #fff; border: 0; border-radius: 6px;
+    padding: 6px 10px; cursor: pointer; font: inherit; }
+  #about { position: fixed; top: 50px; right: 12px; max-width: min(440px, calc(100vw - 24px)); max-height: calc(100vh - 220px);
+    overflow: auto; padding: 14px 18px; background: #000d; border-radius: 8px; font-size: 13px; display: none; }
+  #about.open { display: block; }
+  #about h2 { margin: 0 0 6px; font-size: 15px; }
+  #about p { margin: 0 0 9px; }
+  #about a { color: #9cf; }
+  #hint { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 10px 16px;
+    background: #000a; border-radius: 8px; transition: opacity .6s; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="view"><div id="cube"></div></div>
+<header><h1>FHNW Campus Muttenz</h1><span id="label"></span></header>
+<button id="full" title="Full screen (F)">⛶</button>
+<button id="info" title="About">ⓘ</button>
+<div id="about">
+  <h2>360° views of FHNW Campus Muttenz</h2>
+  <p>An independent architectural visualization, rendered in Blender (Cycles) from a scripted 3D model.
+  It is not an official FHNW site. Rooms, people, lighting and objects are an interpretation;
+  the people are fictional.</p>
+  <p>Building and landscape: pool Architekten, Schnetzer Puskas Ingenieure, Studio Vulkan.
+  The atrium sculpture is a modelled interpretation of Katja Schenker's <i>Dreamer (Wie tief ist die Zeit?)</i>, 2018
+  (<a href="https://katjaschenker.ch/en/work/dreamer/" target="_blank" rel="noopener">katjaschenker.ch</a>).
+  FHNW identity and original artworks remain with their owners.</p>
+  <p>Geodata: SWISSIMAGE, swissBUILDINGS3D and swissALTIRegio © swisstopo; neighbouring terrain from
+  INGV TINITALY, geoland.at, Bayerische Vermessungsverwaltung, LGL Baden-Württemberg (dl-de/by-2-0) and IGN RGEAlti.</p>
+  <p>Textures and sky: <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a> (CC0).
+  People adapted from Innerscene / MakeHuman (CC0).</p>
+  <p>Drag to look around, scroll or pinch to zoom, keys 1–SPOTCOUNT switch views, F for full screen.</p>
+</div>
+<div id="hint">Drag to look around · scroll to zoom</div>
+<nav id="spots"></nav>
+<script>
+const SPOTS = [{"dir": "aerial", "label": "Above the park"}, {"dir": "hover", "label": "Floating in the atrium"}, {"dir": "stair", "label": "On the big stair"}, {"dir": "lab", "label": "Lab, middle"}];
+const FACES = { front: 'translateZ(-1024px)', right: 'rotateY(-90deg) translateZ(-1024px)',
+  back: 'rotateY(180deg) translateZ(-1024px)', left: 'rotateY(90deg) translateZ(-1024px)',
+  top: 'rotateX(-90deg) translateZ(-1024px)', bottom: 'rotateX(90deg) translateZ(-1024px)' };
+const view = document.getElementById('view'), cube = document.getElementById('cube');
+let yaw = 0, pitch = 0, fov = 80, idle = true, current = -1;
+
+function frame() {
+  // the eye sits in the cube's centre; fov is the vertical field of view
+  const p = innerHeight / 2 / Math.tan(fov * Math.PI / 360);
+  view.style.perspective = p + 'px';
+  cube.style.transform = `translateZ(${p}px) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+}
+function show(i) {
+  if (i === current) return;
+  current = i;
+  const s = SPOTS[i];
+  // small faces first (fast), then swap in the sharp ones as each arrives
+  const imgs = Object.entries(FACES).map(([name, t]) => {
+    const img = new Image();
+    img.src = `${s.dir}/${name}-s.jpg`; img.style.transform = t; img.alt = '';
+    return img.decode().then(() => img, () => img);
+  });
+  Promise.all(imgs).then(list => {
+    if (current !== i) return;
+    cube.replaceChildren(...list);
+    list.forEach((img, k) => {
+      const big = new Image();
+      big.src = `${s.dir}/${Object.keys(FACES)[k]}.jpg`;
+      big.decode().then(() => { if (current === i) img.src = big.src; }, () => {});
+    });
+  });
+  document.getElementById('label').textContent = s.label;
+  document.querySelectorAll('nav button').forEach((b, j) => b.setAttribute('aria-current', j === i));
+  yaw = s.yaw || 0; pitch = s.pitch || 0; frame();
+  history.replaceState(null, '', '#' + s.dir);
+}
+SPOTS.forEach((s, i) => {
+  const b = document.createElement('button');
+  b.innerHTML = `<img src="${s.dir}/thumb.jpg" alt=""><div></div>`;
+  b.querySelector('div').textContent = s.label;
+  b.onclick = () => show(i);
+  document.getElementById('spots').append(b);
+});
+
+let last = null, pinch = 0;
+const touches = new Map();
+const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+const hint = document.getElementById('hint');
+view.addEventListener('pointerdown', e => { last = [e.clientX, e.clientY]; idle = false; hint.style.opacity = 0;
+  touches.set(e.pointerId, last); if (touches.size === 2) pinch = spread();
+  view.setPointerCapture(e.pointerId); view.classList.add('drag'); });
+view.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 2) {  // two fingers: pinch to zoom
+    const d = spread(); if (pinch) fov = Math.max(30, Math.min(100, fov * pinch / d));
+    pinch = d; frame(); return;
+  }
+  if (!last) return;
+  const k = fov / innerHeight;  // degrees per pixel at the current zoom
+  yaw -= (e.clientX - last[0]) * k;
+  pitch = Math.max(-89, Math.min(89, pitch + (e.clientY - last[1]) * k));
+  last = [e.clientX, e.clientY]; frame();
+});
+const up = e => { touches.delete(e.pointerId); pinch = 0;
+  last = touches.size === 1 ? [...touches.values()][0] : null; if (!last) view.classList.remove('drag'); };
+view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+view.addEventListener('wheel', e => { e.preventDefault(); idle = false; hint.style.opacity = 0;
+  fov = Math.max(30, Math.min(100, fov * Math.exp(e.deltaY * .001))); frame(); }, { passive: false });
+addEventListener('keydown', e => {
+  const step = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] }[e.key];
+  if (step) { yaw += step[0]; pitch = Math.max(-89, Math.min(89, pitch + step[1])); idle = false; frame(); }
+  if (e.key === '+' || e.key === '=') { fov = Math.max(30, fov / 1.1); frame(); }
+  if (e.key === '-') { fov = Math.min(100, fov * 1.1); frame(); }
+  if (e.key === 'f' || e.key === 'F') toggleFull();
+  const n = parseInt(e.key); if (n >= 1 && n <= SPOTS.length) show(n - 1);
+});
+const toggleFull = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+document.getElementById('full').onclick = toggleFull;
+document.getElementById('info').onclick = () => document.getElementById('about').classList.toggle('open');
+document.getElementById('about').innerHTML = document.getElementById('about').innerHTML.replace('SPOTCOUNT', SPOTS.length);
+addEventListener('resize', frame);
+(function spin(t0) {  // turn slowly until someone takes over
+  requestAnimationFrame(t => { if (idle && t0) { yaw += (t - t0) * .004; frame(); } spin(t); });
+})();
+setTimeout(() => hint.style.opacity = 0, 4000);
+const start = SPOTS.findIndex(s => '#' + s.dir === location.hash);
+show(start < 0 ? 0 : start);
+const q = new URLSearchParams(location.search);  // e.g. ?yaw=90&pitch=20&fov=60 for a fixed view
+if (q.has('yaw') || q.has('pitch')) { idle = false; hint.style.display = 'none'; }
+yaw = +(q.get('yaw') ?? yaw); pitch = +(q.get('pitch') ?? pitch); fov = +(q.get('fov') ?? fov); frame();
+</script>
+</body>
+</html>
